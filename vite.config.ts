@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/take-it-lab-kasir-in/',
     plugins: [
       react(),
       tailwindcss(),
