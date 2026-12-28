@@ -1,0 +1,146 @@
+name: Build Take It Lab APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'URL aplikasi Take It Lab (PWA / GitHub Pages)'
+        required: true
+        default: 'https://izzuddinmoh-sudo.github.io/take-it-lab-kasir-in/'
+      app_name:
+        description: 'Nama aplikasi di layar HP'
+        required: true
+        default: 'Take It Lab'
+      package_id:
+        description: 'Package ID Android terpisah'
+        required: true
+        default: 'io.github.izzuddinmoh_sudo.takeitlab'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup JDK & Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android command-line tools
+        run: |
+          mkdir -p "$HOME/android-sdk/cmdline-tools"
+          curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+          unzip -q /tmp/cmdtools.zip -d "$HOME/android-sdk/cmdline-tools"
+          mv "$HOME/android-sdk/cmdline-tools/cmdline-tools" "$HOME/android-sdk/cmdline-tools/latest"
+          yes | "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$HOME/android-sdk" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Create WebView Android project
+        run: |
+          APP_NAME="${{ github.event.inputs.app_name || 'Take It Lab' }}"
+          PKG_ID="${{ github.event.inputs.package_id || 'io.github.izzuddinmoh_sudo.takeitlab' }}"
+          TARGET_URL="${{ github.event.inputs.target_url || 'https://izzuddinmoh-sudo.github.io/take-it-lab-kasir-in/' }}"
+          PKG_PATH="${PKG_ID//./\/}"
+
+          mkdir -p "android-wrapper/app/src/main/java/${PKG_PATH}"
+          mkdir -p "android-wrapper/app/src/main/res/values"
+
+          cat > android-wrapper/settings.gradle << 'EOF'
+          rootProject.name = "KasirInApp"
+          include ':app'
+          EOF
+
+          cat > android-wrapper/build.gradle << 'EOF'
+          buildscript {
+            repositories { google(); mavenCentral() }
+            dependencies { classpath 'com.android.tools.build:gradle:8.2.2' }
+          }
+          allprojects {
+            repositories { google(); mavenCentral() }
+          }
+          EOF
+
+          cat > android-wrapper/app/build.gradle << EOF
+          plugins { id 'com.android.application' }
+          android {
+            namespace "${PKG_ID}"
+            compileSdk 34
+            defaultConfig {
+              applicationId "${PKG_ID}"
+              minSdk 24
+              targetSdk 34
+              versionCode 1
+              versionName "1.0.0"
+            }
+            buildTypes {
+              release { minifyEnabled false }
+            }
+          }
+          dependencies {
+            implementation 'androidx.appcompat:appcompat:1.6.1'
+            implementation 'androidx.webkit:webkit:1.10.0'
+          }
+          EOF
+
+          cat > "android-wrapper/app/src/main/res/values/strings.xml" << EOF
+          <resources>
+            <string name="app_name">${APP_NAME}</string>
+          </resources>
+          EOF
+
+          cat > android-wrapper/app/src/main/AndroidManifest.xml << EOF
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application
+              android:label="@string/app_name"
+              android:usesCleartextTraffic="false">
+              <activity
+                android:name=".MainActivity"
+                android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > "android-wrapper/app/src/main/java/${PKG_PATH}/MainActivity.java" << EOF
+          package ${PKG_ID};
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.appcompat.app.AppCompatActivity;
+
+          public class MainActivity extends AppCompatActivity {
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              WebView webView = new WebView(this);
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              webView.setWebViewClient(new WebViewClient());
+              webView.loadUrl("${TARGET_URL}");
+              setContentView(webView);
+            }
+          }
+          EOF
+
+          echo "sdk.dir=$HOME/android-sdk" > android-wrapper/local.properties
+
+      - name: Build debug APK
+        run: |
+          cd android-wrapper
+          chmod +x gradlew 2>/dev/null || true
+          gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: take-it-lab-kasir-in-apk
+          path: android-wrapper/app/build/outputs/apk/debug/*.apk
