@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Take It Lab — Kasir F&B",
+  "short_name": "Take It Lab",
+  "description": "Aplikasi kasir F&B offline-first untuk tim dan owner dengan hybrid stock, snapshot HPP, dan routing 3 struk thermal.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#1B4332",
+  "background_color": "#F6F7F5",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
