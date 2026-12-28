@@ -37,10 +37,30 @@ export const FIRESTORE_COLLECTIONS = {
   stampLogs: 'stamp_logs',
 } as const;
 
+export const FIRESTORE_TENANT_ID =
+  (import.meta.env.VITE_FIREBASE_TENANT_ID as string | undefined)?.trim() ||
+  'irama-kopi-7f9a2c';
+
+const TENANTS_ROOT_COLLECTION = 'tenants';
 const SETTINGS_MAIN_ID = 'main';
 const SETTINGS_META_ID = 'meta';
 const MAX_FIRESTORE_DOC_BYTES = 900_000;
 const BATCH_CHUNK_LIMIT = 400;
+
+function tenantCollection(colName: string) {
+  return collection(db, TENANTS_ROOT_COLLECTION, FIRESTORE_TENANT_ID, colName);
+}
+
+function tenantDoc(colName: string, docId: string) {
+  return doc(db, TENANTS_ROOT_COLLECTION, FIRESTORE_TENANT_ID, colName, docId);
+}
+
+function withTenantId<T extends Record<string, unknown>>(payload: T) {
+  return stripUndefined({
+    ...payload,
+    _tenantId: FIRESTORE_TENANT_ID,
+  });
+}
 
 export interface WarkopMeta {
   baselineKunjunganHarian: Record<number, number>;
@@ -124,7 +144,7 @@ function serializeMeta(meta: WarkopMeta) {
   for (const [k, v] of Object.entries(meta.baselineKunjunganHarian)) {
     baseline[String(k)] = Number(v) || 0;
   }
-  return stripUndefined({
+  return withTenantId({
     baselineKunjunganHarian: baseline,
     seedTimestamp: meta.seedTimestamp,
     nomorUrutPesanan: Math.max(0, Math.floor(Number(meta.nomorUrutPesanan) || 0)),
@@ -221,7 +241,9 @@ function parseSettings(raw: Record<string, unknown> | undefined): PengaturanWark
         : fallback.broadcastTemplate,
     daftarKasir:
       Array.isArray(partial.daftarKasir) && partial.daftarKasir.length > 0
-        ? partial.daftarKasir.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+        ? partial.daftarKasir.filter(
+            (n): n is string => typeof n === 'string' && n.trim().length > 0
+          )
         : fallback.daftarKasir,
     pinKasir:
       typeof partial.pinKasir === 'string' && partial.pinKasir.trim().length >= 4
@@ -242,7 +264,9 @@ function parseSettings(raw: Record<string, unknown> | undefined): PengaturanWark
 function parseMenu(id: string, raw: Record<string, unknown>): MenuItem {
   const m = raw as Partial<MenuItem>;
   const harga =
-    typeof m.harga === 'number' && Number.isFinite(m.harga) ? Math.max(0, Math.round(m.harga)) : 0;
+    typeof m.harga === 'number' && Number.isFinite(m.harga)
+      ? Math.max(0, Math.round(m.harga))
+      : 0;
   const hargaPromo =
     typeof m.hargaPromo === 'number' && Number.isFinite(m.hargaPromo) && m.hargaPromo > 0
       ? Math.round(m.hargaPromo)
@@ -305,8 +329,7 @@ function parseCustomer(id: string, raw: Record<string, unknown>): Pelanggan {
       typeof p.terakhirDapatStamp === 'string' && p.terakhirDapatStamp
         ? p.terakhirDapatStamp
         : undefined,
-    dibuatPada:
-      typeof p.dibuatPada === 'string' && p.dibuatPada ? p.dibuatPada : now,
+    dibuatPada: typeof p.dibuatPada === 'string' && p.dibuatPada ? p.dibuatPada : now,
   };
 }
 
@@ -324,8 +347,7 @@ function parseOrder(id: string, raw: Record<string, unknown>): Pesanan {
     items: Array.isArray(o.items) ? o.items : [],
     catatanUmum: typeof o.catatanUmum === 'string' ? o.catatanUmum : '',
     totalBayar: typeof o.totalBayar === 'number' ? Math.max(0, o.totalBayar) : 0,
-    status:
-      o.status === 'selesai' || o.status === 'dibatalkan' ? o.status : 'menunggu',
+    status: o.status === 'selesai' || o.status === 'dibatalkan' ? o.status : 'menunggu',
     stampDiberikan: Boolean(o.stampDiberikan),
     metodePembayaran:
       o.metodePembayaran === 'qris' || o.metodePembayaran === 'kasir'
@@ -412,7 +434,7 @@ async function writeFullStateToFirestore(state: WarkopState, clearExisting: bool
       FIRESTORE_COLLECTIONS.stampLogs,
     ] as const;
     for (const colName of colNames) {
-      const snap = await getDocs(collection(db, colName));
+      const snap = await getDocs(tenantCollection(colName));
       snap.forEach((docSnap) => {
         tasks.push((batch) => batch.delete(docSnap.ref));
       });
@@ -421,13 +443,13 @@ async function writeFullStateToFirestore(state: WarkopState, clearExisting: bool
 
   tasks.push((batch) =>
     batch.set(
-      doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
-      stripUndefined(state.pengaturan)
+      tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
+      withTenantId(state.pengaturan as unknown as Record<string, unknown>)
     )
   );
   tasks.push((batch) =>
     batch.set(
-      doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
+      tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
       serializeMeta({
         baselineKunjunganHarian: state.baselineKunjunganHarian,
         seedTimestamp: state.seedTimestamp,
@@ -439,22 +461,34 @@ async function writeFullStateToFirestore(state: WarkopState, clearExisting: bool
 
   for (const item of state.menu) {
     tasks.push((batch) =>
-      batch.set(doc(db, FIRESTORE_COLLECTIONS.menus, item.id), stripUndefined(item))
+      batch.set(
+        tenantDoc(FIRESTORE_COLLECTIONS.menus, item.id),
+        withTenantId(item as unknown as Record<string, unknown>)
+      )
     );
   }
   for (const customer of state.pelanggan) {
     tasks.push((batch) =>
-      batch.set(doc(db, FIRESTORE_COLLECTIONS.customers, customer.id), stripUndefined(customer))
+      batch.set(
+        tenantDoc(FIRESTORE_COLLECTIONS.customers, customer.id),
+        withTenantId(customer as unknown as Record<string, unknown>)
+      )
     );
   }
   for (const order of state.pesanan) {
     tasks.push((batch) =>
-      batch.set(doc(db, FIRESTORE_COLLECTIONS.orders, order.id), stripUndefined(order))
+      batch.set(
+        tenantDoc(FIRESTORE_COLLECTIONS.orders, order.id),
+        withTenantId(order as unknown as Record<string, unknown>)
+      )
     );
   }
   for (const log of state.logStamp) {
     tasks.push((batch) =>
-      batch.set(doc(db, FIRESTORE_COLLECTIONS.stampLogs, log.id), stripUndefined(log))
+      batch.set(
+        tenantDoc(FIRESTORE_COLLECTIONS.stampLogs, log.id),
+        withTenantId(log as unknown as Record<string, unknown>)
+      )
     );
   }
 
@@ -471,7 +505,7 @@ async function clearOperationalDataInFirestore(meta: WarkopMeta): Promise<void> 
   ] as const;
 
   for (const colName of colNames) {
-    const snap = await getDocs(collection(db, colName));
+    const snap = await getDocs(tenantCollection(colName));
     snap.forEach((docSnap) => {
       tasks.push((batch) => batch.delete(docSnap.ref));
     });
@@ -479,7 +513,7 @@ async function clearOperationalDataInFirestore(meta: WarkopMeta): Promise<void> 
 
   tasks.push((batch) =>
     batch.set(
-      doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
+      tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
       serializeMeta({
         baselineKunjunganHarian: meta.baselineKunjunganHarian,
         seedTimestamp: meta.seedTimestamp,
@@ -501,11 +535,11 @@ export async function bootstrapFirestoreIfEmpty(
 ): Promise<{ ok: true; seeded: boolean } | { ok: false; error: FriendlyFirestoreError }> {
   try {
     const [metaSnap, mainSnap, menuProbe, customerProbe, orderProbe] = await Promise.all([
-      getDoc(doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID)),
-      getDoc(doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID)),
-      getDocs(query(collection(db, FIRESTORE_COLLECTIONS.menus), limit(1))),
-      getDocs(query(collection(db, FIRESTORE_COLLECTIONS.customers), limit(1))),
-      getDocs(query(collection(db, FIRESTORE_COLLECTIONS.orders), limit(1))),
+      getDoc(tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID)),
+      getDoc(tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID)),
+      getDocs(query(tenantCollection(FIRESTORE_COLLECTIONS.menus), limit(1))),
+      getDocs(query(tenantCollection(FIRESTORE_COLLECTIONS.customers), limit(1))),
+      getDocs(query(tenantCollection(FIRESTORE_COLLECTIONS.orders), limit(1))),
     ]);
 
     const hasRemoteData =
@@ -524,7 +558,11 @@ export async function bootstrapFirestoreIfEmpty(
   } catch (error) {
     return {
       ok: false,
-      error: reportFirestoreError(error, OperationType.GET, 'settings/meta'),
+      error: reportFirestoreError(
+        error,
+        OperationType.GET,
+        `tenants/${FIRESTORE_TENANT_ID}/settings/meta`
+      ),
     };
   }
 }
@@ -533,7 +571,7 @@ export async function fetchMenusSnapshot(): Promise<
   { ok: true; items: MenuItem[] } | { ok: false; error: FriendlyFirestoreError }
 > {
   try {
-    const snap = await getDocs(collection(db, FIRESTORE_COLLECTIONS.menus));
+    const snap = await getDocs(tenantCollection(FIRESTORE_COLLECTIONS.menus));
     const items = snap.docs
       .map((docSnap) => parseMenu(docSnap.id, docSnap.data() as Record<string, unknown>))
       .sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
@@ -541,7 +579,11 @@ export async function fetchMenusSnapshot(): Promise<
   } catch (error) {
     return {
       ok: false,
-      error: reportFirestoreError(error, OperationType.LIST, FIRESTORE_COLLECTIONS.menus),
+      error: reportFirestoreError(
+        error,
+        OperationType.LIST,
+        `tenants/${FIRESTORE_TENANT_ID}/${FIRESTORE_COLLECTIONS.menus}`
+      ),
     };
   }
 }
@@ -551,24 +593,24 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
     switch (op.kind) {
       case 'save_settings': {
         await setDoc(
-          doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
-          stripUndefined(op.settings),
+          tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
+          withTenantId(op.settings as unknown as Record<string, unknown>),
           { merge: true }
         );
         return;
       }
       case 'patch_settings': {
         await setDoc(
-          doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
-          stripUndefined(op.patch),
+          tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
+          withTenantId(op.patch as unknown as Record<string, unknown>),
           { merge: true }
         );
         return;
       }
       case 'upsert_menu': {
         await setDoc(
-          doc(db, FIRESTORE_COLLECTIONS.menus, op.item.id),
-          stripUndefined(op.item)
+          tenantDoc(FIRESTORE_COLLECTIONS.menus, op.item.id),
+          withTenantId(op.item as unknown as Record<string, unknown>)
         );
         return;
       }
@@ -576,8 +618,8 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
         const tasks = op.items.map((item) => {
           return (batch: ReturnType<typeof writeBatch>) => {
             batch.set(
-              doc(db, FIRESTORE_COLLECTIONS.menus, item.id),
-              stripUndefined(item),
+              tenantDoc(FIRESTORE_COLLECTIONS.menus, item.id),
+              withTenantId(item as unknown as Record<string, unknown>),
               { merge: true }
             );
           };
@@ -586,17 +628,17 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
         return;
       }
       case 'delete_menu': {
-        await deleteDoc(doc(db, FIRESTORE_COLLECTIONS.menus, op.id));
+        await deleteDoc(tenantDoc(FIRESTORE_COLLECTIONS.menus, op.id));
         return;
       }
       case 'create_order': {
         const batch = writeBatch(db);
         batch.set(
-          doc(db, FIRESTORE_COLLECTIONS.orders, op.order.id),
-          stripUndefined(op.order)
+          tenantDoc(FIRESTORE_COLLECTIONS.orders, op.order.id),
+          withTenantId(op.order as unknown as Record<string, unknown>)
         );
         batch.set(
-          doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
+          tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
           serializeMeta(op.meta),
           { merge: true }
         );
@@ -605,34 +647,34 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
       }
       case 'upsert_order': {
         await setDoc(
-          doc(db, FIRESTORE_COLLECTIONS.orders, op.order.id),
-          stripUndefined(op.order)
+          tenantDoc(FIRESTORE_COLLECTIONS.orders, op.order.id),
+          withTenantId(op.order as unknown as Record<string, unknown>)
         );
         return;
       }
       case 'confirm_order': {
         const batch = writeBatch(db);
         batch.set(
-          doc(db, FIRESTORE_COLLECTIONS.orders, op.order.id),
-          stripUndefined(op.order)
+          tenantDoc(FIRESTORE_COLLECTIONS.orders, op.order.id),
+          withTenantId(op.order as unknown as Record<string, unknown>)
         );
         if (op.customer) {
           batch.set(
-            doc(db, FIRESTORE_COLLECTIONS.customers, op.customer.id),
-            stripUndefined(op.customer)
+            tenantDoc(FIRESTORE_COLLECTIONS.customers, op.customer.id),
+            withTenantId(op.customer as unknown as Record<string, unknown>)
           );
         }
         if (op.log) {
           batch.set(
-            doc(db, FIRESTORE_COLLECTIONS.stampLogs, op.log.id),
-            stripUndefined(op.log)
+            tenantDoc(FIRESTORE_COLLECTIONS.stampLogs, op.log.id),
+            withTenantId(op.log as unknown as Record<string, unknown>)
           );
         }
         if (op.extraLogs) {
           for (const extra of op.extraLogs) {
             batch.set(
-              doc(db, FIRESTORE_COLLECTIONS.stampLogs, extra.id),
-              stripUndefined(extra)
+              tenantDoc(FIRESTORE_COLLECTIONS.stampLogs, extra.id),
+              withTenantId(extra as unknown as Record<string, unknown>)
             );
           }
         }
@@ -642,20 +684,20 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
       case 'upsert_customer_with_log': {
         const batch = writeBatch(db);
         batch.set(
-          doc(db, FIRESTORE_COLLECTIONS.customers, op.customer.id),
-          stripUndefined(op.customer)
+          tenantDoc(FIRESTORE_COLLECTIONS.customers, op.customer.id),
+          withTenantId(op.customer as unknown as Record<string, unknown>)
         );
         if (op.log) {
           batch.set(
-            doc(db, FIRESTORE_COLLECTIONS.stampLogs, op.log.id),
-            stripUndefined(op.log)
+            tenantDoc(FIRESTORE_COLLECTIONS.stampLogs, op.log.id),
+            withTenantId(op.log as unknown as Record<string, unknown>)
           );
         }
         if (op.extraLogs) {
           for (const extra of op.extraLogs) {
             batch.set(
-              doc(db, FIRESTORE_COLLECTIONS.stampLogs, extra.id),
-              stripUndefined(extra)
+              tenantDoc(FIRESTORE_COLLECTIONS.stampLogs, extra.id),
+              withTenantId(extra as unknown as Record<string, unknown>)
             );
           }
         }
@@ -672,20 +714,21 @@ export async function executeSyncOperation(op: SyncOperation): Promise<void> {
       }
     }
   } catch (error) {
+    const prefix = `tenants/${FIRESTORE_TENANT_ID}`;
     const path =
       op.kind === 'save_settings'
-        ? 'settings/main'
+        ? `${prefix}/settings/main`
         : op.kind === 'upsert_menu'
-        ? `menus/${op.item.id}`
+        ? `${prefix}/menus/${op.item.id}`
         : op.kind === 'delete_menu'
-        ? `menus/${op.id}`
+        ? `${prefix}/menus/${op.id}`
         : op.kind === 'create_order' || op.kind === 'upsert_order' || op.kind === 'confirm_order'
-        ? `orders/${op.order.id}`
+        ? `${prefix}/orders/${op.order.id}`
         : op.kind === 'upsert_customer_with_log'
-        ? `customers/${op.customer.id}`
+        ? `${prefix}/customers/${op.customer.id}`
         : op.kind === 'clear_operational'
-        ? 'settings/meta'
-        : 'reset_all';
+        ? `${prefix}/settings/meta`
+        : `${prefix}/reset_all`;
     const operationType = op.kind === 'delete_menu' ? OperationType.DELETE : OperationType.WRITE;
     throw reportFirestoreError(error, operationType, path);
   }
@@ -711,38 +754,39 @@ export interface SubscribeCallbacks {
  */
 export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsubscribe {
   const unsubscribers: Unsubscribe[] = [];
+  const prefix = `tenants/${FIRESTORE_TENANT_ID}`;
 
   unsubscribers.push(
     onSnapshot(
-      doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
+      tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_MAIN_ID),
       (snap) => {
         if (!snap.exists()) return;
         const parsed = parseSettings(snap.data() as Record<string, unknown>);
         if (parsed) callbacks.onPatch({ pengaturan: parsed }, 'pengaturan');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.GET, 'settings/main'));
+        callbacks.onError(reportFirestoreError(error, OperationType.GET, `${prefix}/settings/main`));
       }
     )
   );
 
   unsubscribers.push(
     onSnapshot(
-      doc(db, FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
+      tenantDoc(FIRESTORE_COLLECTIONS.settings, SETTINGS_META_ID),
       (snap) => {
         if (!snap.exists()) return;
         const parsed = parseMeta(snap.data() as Record<string, unknown>);
         if (parsed) callbacks.onPatch({ meta: parsed }, 'meta');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.GET, 'settings/meta'));
+        callbacks.onError(reportFirestoreError(error, OperationType.GET, `${prefix}/settings/meta`));
       }
     )
   );
 
   unsubscribers.push(
     onSnapshot(
-      query(collection(db, FIRESTORE_COLLECTIONS.menus), limit(150)),
+      query(tenantCollection(FIRESTORE_COLLECTIONS.menus), limit(150)),
       (snap) => {
         const list = snap.docs
           .map((d) => parseMenu(d.id, d.data() as Record<string, unknown>))
@@ -750,7 +794,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
         callbacks.onPatch({ menu: list }, 'menu');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.LIST, 'menus'));
+        callbacks.onError(reportFirestoreError(error, OperationType.LIST, `${prefix}/menus`));
       }
     )
   );
@@ -758,7 +802,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
   unsubscribers.push(
     onSnapshot(
       query(
-        collection(db, FIRESTORE_COLLECTIONS.customers),
+        tenantCollection(FIRESTORE_COLLECTIONS.customers),
         orderBy('terakhirBerkunjung', 'desc'),
         limit(500)
       ),
@@ -769,7 +813,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
         callbacks.onPatch({ pelanggan: list }, 'pelanggan');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.LIST, 'customers'));
+        callbacks.onError(reportFirestoreError(error, OperationType.LIST, `${prefix}/customers`));
       }
     )
   );
@@ -777,7 +821,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
   unsubscribers.push(
     onSnapshot(
       query(
-        collection(db, FIRESTORE_COLLECTIONS.orders),
+        tenantCollection(FIRESTORE_COLLECTIONS.orders),
         orderBy('dibuatPada', 'desc'),
         limit(400)
       ),
@@ -788,7 +832,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
         callbacks.onPatch({ pesanan: list }, 'pesanan');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.LIST, 'orders'));
+        callbacks.onError(reportFirestoreError(error, OperationType.LIST, `${prefix}/orders`));
       }
     )
   );
@@ -796,7 +840,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
   unsubscribers.push(
     onSnapshot(
       query(
-        collection(db, FIRESTORE_COLLECTIONS.stampLogs),
+        tenantCollection(FIRESTORE_COLLECTIONS.stampLogs),
         orderBy('dibuatPada', 'desc'),
         limit(600)
       ),
@@ -807,7 +851,7 @@ export function subscribeToWarkopFirestore(callbacks: SubscribeCallbacks): Unsub
         callbacks.onPatch({ logStamp: list }, 'logStamp');
       },
       (error) => {
-        callbacks.onError(reportFirestoreError(error, OperationType.LIST, 'stamp_logs'));
+        callbacks.onError(reportFirestoreError(error, OperationType.LIST, `${prefix}/stamp_logs`));
       }
     )
   );
