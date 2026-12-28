@@ -46,6 +46,7 @@ jobs:
 
           mkdir -p "android-wrapper/app/src/main/java/${PKG_PATH}"
           mkdir -p "android-wrapper/app/src/main/res/values"
+          mkdir -p "android-wrapper/gradle/wrapper"
 
           cat > android-wrapper/settings.gradle << 'EOF'
           rootProject.name = "KasirInApp"
@@ -66,6 +67,14 @@ jobs:
           org.gradle.jvmargs=-Xmx2048m
           android.useAndroidX=true
           android.nonTransitiveRClass=true
+          EOF
+
+          cat > android-wrapper/gradle/wrapper/gradle-wrapper.properties << 'EOF'
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
           EOF
 
           cat > android-wrapper/app/build.gradle << EOF
@@ -142,8 +151,9 @@ jobs:
       - name: Build debug APK
         run: |
           cd android-wrapper
-          chmod +x gradlew 2>/dev/null || true
-          gradle assembleDebug --no-daemon
+          gradle wrapper --gradle-version 8.7 --no-daemon
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
