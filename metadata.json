@@ -1,0 +1,6 @@
+{
+  "name": "Warkop Teras",
+  "description": "Aplikasi pemesanan menu, antrean kasir, dan program loyalitas stamp pelanggan untuk warkop.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
