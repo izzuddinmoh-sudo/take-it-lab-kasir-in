@@ -62,6 +62,12 @@ jobs:
           }
           EOF
 
+          cat > android-wrapper/gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
           cat > android-wrapper/app/build.gradle << EOF
           plugins { id 'com.android.application' }
           android {
