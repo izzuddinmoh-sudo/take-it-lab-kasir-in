@@ -1,5 +1,15 @@
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocFromServer,
+  getDocs,
+  getFirestore,
+  onSnapshot,
+  setDoc,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { enqueueOfflineMutation, getOfflineQueue, markQueueSynced } from './db';
 
 const firebaseConfig: FirebaseOptions = {
   apiKey:
@@ -59,6 +69,20 @@ export interface FriendlyFirestoreError {
   kind: SyncErrorKind;
   message: string;
   info: FirestoreErrorInfo;
+}
+
+export interface TenantMutationInput {
+  tenantId: string;
+  collectionName: string;
+  docId: string;
+  payload: Record<string, unknown>;
+}
+
+export interface FlushQueueResult {
+  syncedCount: number;
+  remainingCount: number;
+  message?: string;
+  lastError?: string;
 }
 
 export function extractFirebaseErrorCode(error: unknown): string | null {
@@ -201,4 +225,102 @@ export async function testFirestoreConnection(): Promise<{
     }
     return { reachable: true, offline: false };
   }
+}
+
+export async function queueTenantMutation(input: TenantMutationInput): Promise<void> {
+  const path = `tenants/${input.tenantId}/${input.collectionName}/${input.docId}`;
+  const normalizedPayload = {
+    ...input.payload,
+    updatedAt:
+      typeof input.payload.updatedAt === 'string'
+        ? input.payload.updatedAt
+        : new Date().toISOString(),
+  };
+
+  try {
+    await setDoc(
+      doc(db, 'tenants', input.tenantId, input.collectionName, input.docId),
+      normalizedPayload,
+      { merge: true }
+    );
+  } catch (err) {
+    reportFirestoreError(err, OperationType.WRITE, path);
+    await enqueueOfflineMutation({
+      tenantId: input.tenantId,
+      collection: input.collectionName,
+      docId: input.docId,
+      payload: normalizedPayload,
+    });
+  }
+}
+
+export async function flushOfflineQueue(tenantId: string): Promise<FlushQueueResult> {
+  const queue = await getOfflineQueue();
+  const pending = queue.filter((q) => !q.synced);
+  if (pending.length === 0) {
+    return { syncedCount: 0, remainingCount: 0, message: 'Antrean offline kosong.' };
+  }
+
+  let syncedCount = 0;
+  const syncedIds: string[] = [];
+  let lastError: string | undefined;
+
+  for (const entry of pending) {
+    const targetTenant = entry.tenantId || tenantId;
+    const path = `tenants/${targetTenant}/${entry.collection}/${entry.docId}`;
+    try {
+      await setDoc(
+        doc(db, 'tenants', targetTenant, entry.collection, entry.docId),
+        entry.payload,
+        { merge: true }
+      );
+      syncedCount += 1;
+      syncedIds.push(entry.id);
+    } catch (err) {
+      const friendly = reportFirestoreError(err, OperationType.WRITE, path);
+      lastError = friendly.message;
+    }
+  }
+
+  if (syncedIds.length > 0) {
+    await markQueueSynced(syncedIds);
+  }
+
+  return {
+    syncedCount,
+    remainingCount: pending.length - syncedCount,
+    lastError,
+  };
+}
+
+export function subscribeTenantCollection<T extends { id: string; updatedAt?: string }>(
+  tenantId: string,
+  collectionName: 'items' | 'ingredients',
+  onData: (rows: T[]) => void,
+  onError?: (msg: string) => void
+): Unsubscribe {
+  const colRef = collection(db, 'tenants', tenantId, collectionName);
+  return onSnapshot(
+    colRef,
+    (snap) => {
+      const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
+      onData(rows);
+    },
+    (err) => {
+      const friendly = reportFirestoreError(
+        err,
+        OperationType.LIST,
+        `tenants/${tenantId}/${collectionName}`
+      );
+      onError?.(friendly.message);
+    }
+  );
+}
+
+export async function pullTenantCollection<T extends { id: string; updatedAt?: string }>(
+  tenantId: string,
+  collectionName: 'items' | 'ingredients'
+): Promise<T[]> {
+  const snap = await getDocs(collection(db, 'tenants', tenantId, collectionName));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T);
 }
