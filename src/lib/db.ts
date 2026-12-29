@@ -38,10 +38,12 @@ function openDatabase(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export async function loadAppState(): Promise<AppState | null> {
+export async function loadAppState(tenantId?: string): Promise<AppState | null> {
   const db = await openDatabase();
+  let loaded: AppState | null = null;
+
   if (db) {
-    return new Promise((resolve) => {
+    loaded = await new Promise<AppState | null>((resolve) => {
       try {
         const tx = db.transaction(STORE_STATE, 'readonly');
         const req = tx.objectStore(STORE_STATE).get(STATE_KEY);
@@ -51,8 +53,15 @@ export async function loadAppState(): Promise<AppState | null> {
         resolve(loadFallbackState());
       }
     });
+  } else {
+    loaded = loadFallbackState();
   }
-  return loadFallbackState();
+
+  if (!loaded) return null;
+  if (tenantId && loaded.settings?.tenantId && loaded.settings.tenantId !== tenantId) {
+    return null;
+  }
+  return loaded;
 }
 
 export async function saveAppState(state: AppState): Promise<void> {
@@ -97,6 +106,25 @@ export async function enqueueOfflineOp(entry: OfflineQueueEntry): Promise<void> 
     return;
   }
   saveFallbackQueue([...loadFallbackQueue(), entry]);
+}
+
+export async function enqueueOfflineMutation(input: {
+  tenantId: string;
+  collection: string;
+  docId: string;
+  payload: Record<string, unknown>;
+}): Promise<void> {
+  const entry = {
+    id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    tenantId: input.tenantId,
+    collection: input.collection,
+    docId: input.docId,
+    payload: input.payload,
+    createdAt: new Date().toISOString(),
+    synced: false,
+  } as unknown as OfflineQueueEntry;
+
+  await enqueueOfflineOp(entry);
 }
 
 export async function getOfflineQueue(): Promise<OfflineQueueEntry[]> {
